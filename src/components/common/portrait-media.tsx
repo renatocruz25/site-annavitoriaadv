@@ -5,16 +5,11 @@ import Image from "next/image";
 
 import { cn } from "@/lib/utils";
 
-// Margem de segurança antes do fim real do clipe. Fazer o loop "chegar
-// perto" do fim e voltar manualmente evita o flash/pisca que o atributo
-// nativo `loop` causa em vários navegadores (o decoder reinicia do zero
-// ao atingir o estado "ended" e mostra um frame preto/poster por um
-// instante).
-const LOOP_SAFETY_SECONDS = 0.15;
-
 /**
- * Retrato "vivo": toca o vídeo em loop mudo sobre a foto estática (usada
- * como poster/fallback enquanto o vídeo carrega ou caso ele falhe).
+ * Retrato "vivo": toca o vídeo uma vez (sem loop) sobre a foto estática
+ * (usada como poster/fallback enquanto o vídeo carrega ou caso ele falhe).
+ * Toca quando entra na tela e para no último frame — nada de loop, que
+ * era a causa do "piscar" no ponto de reinício.
  */
 export function PortraitMedia({
   image,
@@ -30,7 +25,6 @@ export function PortraitMedia({
   sizes: string;
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
-  const shouldPlayRef = useRef(false);
 
   useEffect(() => {
     const el = videoRef.current;
@@ -39,29 +33,18 @@ export function PortraitMedia({
     function tryPlay() {
       el?.play().catch(() => {
         // autoplay pode ser recusado momentaneamente (ex: aba em segundo
-        // plano) — sem problema, o observer/gesto seguinte tenta de novo.
+        // plano) — sem problema, o observer tenta de novo ao reaparecer.
       });
     }
 
-    function handleTimeUpdate() {
-      if (!el || !el.duration) return;
-      if (el.currentTime >= el.duration - LOOP_SAFETY_SECONDS) {
-        el.currentTime = 0;
-        tryPlay();
-      }
-    }
-
-    // O navegador pode pausar o vídeo sozinho fora da viewport (economia
-    // de recursos). Sem controle explícito, ele nem sempre retoma de
-    // forma confiável ao voltar a aparecer, o que parece "pausar do
-    // nada". O IntersectionObserver abaixo assume esse controle.
+    // Se o vídeo for interrompido no meio (não por ter terminado
+    // naturalmente) enquanto está visível, retoma.
     function handleUnexpectedPause() {
-      if (shouldPlayRef.current) tryPlay();
+      if (el && !el.ended) tryPlay();
     }
 
     const observer = new IntersectionObserver(
       ([entry]) => {
-        shouldPlayRef.current = entry.isIntersecting;
         if (entry.isIntersecting) {
           tryPlay();
         } else {
@@ -71,12 +54,10 @@ export function PortraitMedia({
       { threshold: 0.05 }
     );
 
-    el.addEventListener("timeupdate", handleTimeUpdate);
     el.addEventListener("pause", handleUnexpectedPause);
     observer.observe(el);
 
     return () => {
-      el.removeEventListener("timeupdate", handleTimeUpdate);
       el.removeEventListener("pause", handleUnexpectedPause);
       observer.disconnect();
     };
